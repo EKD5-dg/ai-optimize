@@ -50,43 +50,68 @@ public static class BlueScreenContextProbe
                 "SELECT Name, DriverDate FROM Win32_VideoController");
             foreach (var obj in searcher.Get())
             {
-                string name = obj["Name"]?.ToString() ?? "";
-                if (name.Length == 0) continue;
-                controllers.Add(name);
-
-                bool isVirtual = VirtualDisplayKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
-                if (isVirtual)
+                using (obj)
                 {
-                    hints.Add(new ContextHint(
-                        $"检测到虚拟显示驱动「{name}」：这类驱动（远程控制/模拟器用）是黑屏与蓝屏的高发原因，建议更新或临时禁用。",
-                        ContextSeverity.High));
-                }
+                    string name = obj["Name"]?.ToString() ?? "";
+                    if (name.Length == 0) continue;
+                    controllers.Add(name);
 
-                if (obj["DriverDate"] is DateTime driverDate && (DateTime.Now - driverDate).TotalDays > 365)
-                {
-                    hints.Add(new ContextHint(
-                        $"显卡驱动「{name}」安装于 {driverDate:yyyy/MM}，已超过一年，建议检查是否有新版本。",
-                        ContextSeverity.Medium));
+                    bool isVirtual = VirtualDisplayKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
+                    if (isVirtual)
+                    {
+                        hints.Add(new ContextHint(
+                            $"检测到虚拟显示驱动「{name}」：这类驱动（远程控制/模拟器用）是黑屏与蓝屏的高发原因，建议更新或临时禁用。",
+                            ContextSeverity.High));
+                    }
+
+                    if (obj["DriverDate"] is DateTime driverDate && (DateTime.Now - driverDate).TotalDays > 365)
+                    {
+                        hints.Add(new ContextHint(
+                            $"显卡驱动「{name}」安装于 {driverDate:yyyy/MM}，已超过一年，建议检查是否有新版本。",
+                            ContextSeverity.Medium));
+                    }
                 }
             }
         }
         catch { /* WMI 不可用时跳过 */ }
     }
 
-    /// <summary>蓝屏转储文件检查：转储被清理会导致无法精确定位崩溃驱动。</summary>
+    /// <summary>蓝屏转储检查：以 CrashControl 注册表配置为准，目录不存在 ≠ 未开启转储。</summary>
     private static void ProbeMinidump(List<ContextHint> hints)
     {
         try
         {
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Minidump");
+            int? dumpEnabled = null;
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\CrashControl");
+                dumpEnabled = key?.GetValue("CrashDumpEnabled") as int?;
+                if (key?.GetValue("MinidumpDir", Environment.SpecialFolder.Windows) is string customDir
+                    && !string.IsNullOrWhiteSpace(customDir))
+                {
+                    // MinidumpDir 是 REG_EXPAND_SZ，Environment 取值已展开 %SystemRoot% 等变量
+                    dir = customDir;
+                }
+            }
+            catch { /* 注册表不可读时退回目录探测 */ }
+
+            if (dumpEnabled == 0)
+            {
+                hints.Add(new ContextHint("系统当前设置为“无转储”，崩溃时将无法定位出错驱动。可在系统属性 → 启动和故障恢复中改为“小内存转储”。", ContextSeverity.Medium));
+                return;
+            }
+
             if (!Directory.Exists(dir))
             {
-                hints.Add(new ContextHint("系统未开启蓝屏转储（Minidump 目录不存在），崩溃时将无法定位出错驱动。", ContextSeverity.Medium));
+                // 开启转储但从未蓝屏时目录也可能不存在，这是正常现象，不下“未开启”的结论。
+                hints.Add(new ContextHint($"转储目录 {dir} 尚不存在：可能从未产生过小型转储；若近期蓝屏过却没有转储文件，请检查“启动和故障恢复”设置。", ContextSeverity.Info));
                 return;
             }
             if (!Directory.EnumerateFiles(dir).Any())
             {
-                hints.Add(new ContextHint("蓝屏转储目录是空的：崩溃证据可能被清理工具删除，导致无法精确定位出错的驱动文件。请勿清理 C:\\Windows\\Minidump。", ContextSeverity.Medium));
+                hints.Add(new ContextHint($"蓝屏转储目录（{dir}）是空的：崩溃证据可能被清理工具删除，导致无法精确定位出错的驱动文件。请勿清理该目录。", ContextSeverity.Medium));
             }
         }
         catch { /* 权限不足时跳过 */ }

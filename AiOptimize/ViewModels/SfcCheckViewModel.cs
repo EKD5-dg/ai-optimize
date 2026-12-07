@@ -32,7 +32,13 @@ public sealed class SfcCheckViewModel : ViewModelBase
         {
             var result = await SfcRunner.RunAsync(_cts.Token);
             IsHealthy = result.IsHealthy;
-            ResultText = (result.IsHealthy ? "✔ " : "⚠ ") + result.Message;
+            // 取消、执行失败与“发现可修复问题”分开呈现，不共用一个警示图标
+            ResultText = result.Status switch
+            {
+                SystemCheckStatus.Healthy => "✔ " + result.Message,
+                SystemCheckStatus.Canceled => "⏸ " + result.Message,
+                _ => "✖ " + result.Message,
+            };
         }
         catch (Exception ex)
         {

@@ -5,7 +5,7 @@ namespace AiOptimize.ViewModels;
 
 public sealed class DiskCheckViewModel : ViewModelBase
 {
-    private string _statusText = "正在检查系统盘（C:），大约需要 1-3 分钟，请稍候…";
+    private string _statusText = $"正在检查系统盘（{DiskCheckRunner.SystemDrive}），大约需要 1-3 分钟，请稍候…";
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
 
     private bool _isRunning = true;
@@ -34,7 +34,7 @@ public sealed class DiskCheckViewModel : ViewModelBase
         _ = RunAsync();
     }
 
-    /// <summary>窗口关闭时取消正在进行的检查（杀掉 chkdsk 进程）。</summary>
+    /// <summary>窗口关闭时取消正在进行的检查（先终止并等待 chkdsk，再释放句柄）。</summary>
     public void Cancel() => _cts.Cancel();
 
     private async Task RunAsync()
@@ -42,9 +42,17 @@ public sealed class DiskCheckViewModel : ViewModelBase
         try
         {
             var result = await DiskCheckRunner.RunScanAsync(_cts.Token);
-            IsHealthy = result.IsHealthy;
-            ResultText = result.IsHealthy ? "✔ " + result.Message : "⚠ " + result.Message;
-            ShowRepairButton = !result.IsHealthy;
+            IsHealthy = result.Status == SystemCheckStatus.Healthy;
+            // 只有“明确发现文件系统错误”才引导排程修复；执行失败/取消不得显示修复按钮，
+            // 避免把“没查完”误当成“查出了问题”。
+            ShowRepairButton = result.Status == SystemCheckStatus.ErrorsFound;
+            ResultText = result.Status switch
+            {
+                SystemCheckStatus.Healthy => "✔ " + result.Message,
+                SystemCheckStatus.ErrorsFound => "⚠ " + result.Message,
+                SystemCheckStatus.Canceled => "⏸ " + result.Message,
+                _ => "✖ " + result.Message,
+            };
         }
         catch (Exception ex)
         {
@@ -65,7 +73,7 @@ public sealed class DiskCheckViewModel : ViewModelBase
         try
         {
             var result = await DiskCheckRunner.ScheduleRepairAsync();
-            if (result.IsHealthy)
+            if (result.Succeeded)
             {
                 ShowRepairButton = false;
                 RepairScheduled = true;

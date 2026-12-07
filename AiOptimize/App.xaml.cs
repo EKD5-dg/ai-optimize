@@ -9,11 +9,13 @@ namespace AiOptimize;
 public partial class App : Application
 {
     private Mutex? _singleInstanceMutex;
+    private bool _ownsSingleInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         // 单实例：避免两个管理员实例并发清理同一目录、并发写注册表
         _singleInstanceMutex = new Mutex(true, @"Global\AiOptimize_SingleInstance", out bool isFirst);
+        _ownsSingleInstanceMutex = isFirst;
         if (!isFirst)
         {
             MessageBox.Show("AiOptimize 已经在运行了，请查看任务栏。", "AiOptimize",
@@ -31,8 +33,20 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _singleInstanceMutex?.ReleaseMutex();
-        _singleInstanceMutex?.Dispose();
+        if (_singleInstanceMutex is not null)
+        {
+            try
+            {
+                // 第二个实例没有获得初始所有权，只能释放句柄，不能 ReleaseMutex。
+                if (_ownsSingleInstanceMutex) _singleInstanceMutex.ReleaseMutex();
+            }
+            finally
+            {
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+                _ownsSingleInstanceMutex = false;
+            }
+        }
         base.OnExit(e);
     }
 

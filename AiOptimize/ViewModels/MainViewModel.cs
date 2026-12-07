@@ -44,17 +44,33 @@ public sealed class MainViewModel : ViewModelBase
     }
 
     private bool _isTempSelected = true;
-    public bool IsTempSelected { get => _isTempSelected; set => SetProperty(ref _isTempSelected, value); }
+    public bool IsTempSelected
+    {
+        get => _isTempSelected;
+        set { if (SetProperty(ref _isTempSelected, value)) OptimizeCommand?.RaiseCanExecuteChanged(); }
+    }
 
     private bool _isDeepSelected = true;
-    public bool IsDeepSelected { get => _isDeepSelected; set => SetProperty(ref _isDeepSelected, value); }
+    public bool IsDeepSelected
+    {
+        get => _isDeepSelected;
+        set { if (SetProperty(ref _isDeepSelected, value)) OptimizeCommand?.RaiseCanExecuteChanged(); }
+    }
 
     private bool _isMemorySelected = true;
-    public bool IsMemorySelected { get => _isMemorySelected; set => SetProperty(ref _isMemorySelected, value); }
+    public bool IsMemorySelected
+    {
+        get => _isMemorySelected;
+        set { if (SetProperty(ref _isMemorySelected, value)) OptimizeCommand?.RaiseCanExecuteChanged(); }
+    }
 
     /// <summary>CPU 降温默认不勾选：会结束/降速其他程序，应由用户主动选择。</summary>
     private bool _isCpuCoolSelected;
-    public bool IsCpuCoolSelected { get => _isCpuCoolSelected; set => SetProperty(ref _isCpuCoolSelected, value); }
+    public bool IsCpuCoolSelected
+    {
+        get => _isCpuCoolSelected;
+        set { if (SetProperty(ref _isCpuCoolSelected, value)) OptimizeCommand?.RaiseCanExecuteChanged(); }
+    }
 
     private string _tempScanText = "扫描中…";
     public string TempScanText { get => _tempScanText; set => SetProperty(ref _tempScanText, value); }
@@ -114,6 +130,11 @@ public sealed class MainViewModel : ViewModelBase
 
     private int _memoryRefreshRunning;
     private int _cpuRefreshRunning;
+    private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private int _scanGeneration;
+    private int _shutdown;
+    private readonly object _shutdownLock = new();
+    private Task? _shutdownTask;
 
     public AsyncRelayCommand OptimizeCommand { get; }
 
@@ -129,24 +150,60 @@ public sealed class MainViewModel : ViewModelBase
         _ = RefreshScanAsync();
     }
 
-    public void Shutdown() => _monitor.Dispose();
+    /// <summary>关闭监控并令在途扫描失效；优先使用监控服务将来可能提供的异步释放接口。</summary>
+    public Task ShutdownAsync()
+    {
+        lock (_shutdownLock) return _shutdownTask ??= ShutdownCoreAsync();
+    }
+
+    /// <summary>保留同步入口以兼容现有调用方。</summary>
+    public void Shutdown() => ShutdownAsync().GetAwaiter().GetResult();
+
+    private async Task ShutdownCoreAsync()
+    {
+        Interlocked.Exchange(ref _shutdown, 1);
+        Interlocked.Increment(ref _scanGeneration);
+        _monitor.SnapshotUpdated -= OnSnapshot;
+
+        // SystemMonitorService 实现了 IAsyncDisposable：取消后异步等待采集循环退出再释放资源
+        await _monitor.DisposeAsync();
+    }
 
     /// <summary>窗口最小化时暂停每秒采集，恢复窗口后继续。</summary>
-    public void PauseMonitoring() => _monitor.Pause();
-
-    public void ResumeMonitoring() => _monitor.Resume();
-
-    public void RefreshStartupCount()
+    public void PauseMonitoring()
     {
-        try { StartupCountText = $"{_startupManager.GetItems().Count} 个自启动项"; }
-        catch { StartupCountText = "读取失败"; }
+        if (Volatile.Read(ref _shutdown) == 0) _monitor.Pause();
+    }
+
+    public void ResumeMonitoring()
+    {
+        if (Volatile.Read(ref _shutdown) == 0) _monitor.Resume();
+    }
+
+    public void RefreshStartupCount() => StartupCountText = ReadStartupCountText();
+
+    private string ReadStartupCountText()
+    {
+        try { return $"{_startupManager.GetItems().Count} 个自启动项"; }
+        catch { return "读取失败"; }
     }
 
     /// <summary>重扫最占内存的程序明细。明细面板展开瞬间调用一次，展开期间由定时器每分钟续刷。</summary>
     public async Task RefreshMemoryDetailsAsync()
     {
+        if (IsOptimizing || Volatile.Read(ref _shutdown) == 1) return;
         if (Interlocked.Exchange(ref _memoryRefreshRunning, 1) == 1) return;
-        try { MemoryDetails = await _memoryOptimizer.ScanDetailsAsync(); }
+        try
+        {
+            await _operationGate.WaitAsync();
+            try
+            {
+                if (IsOptimizing || Volatile.Read(ref _shutdown) == 1) return;
+                var details = await _memoryOptimizer.ScanDetailsAsync();
+                if (!IsOptimizing && Volatile.Read(ref _shutdown) == 0) MemoryDetails = details;
+            }
+            finally { _operationGate.Release(); }
+        }
         catch { /* 扫描失败时保留旧列表 */ }
         finally { Interlocked.Exchange(ref _memoryRefreshRunning, 0); }
     }
@@ -154,20 +211,33 @@ public sealed class MainViewModel : ViewModelBase
     /// <summary>重扫最占 CPU 的程序明细。明细面板展开瞬间调用一次，展开期间由定时器续刷（CPU 波动快，刷新比内存密）。</summary>
     public async Task RefreshCpuDetailsAsync()
     {
+        if (IsOptimizing || Volatile.Read(ref _shutdown) == 1) return;
         if (Interlocked.Exchange(ref _cpuRefreshRunning, 1) == 1) return; // 上一次采样未结束时跳过，避免叠加扫描
-        try { CpuDetails = await _cpuScanner.ScanDetailsAsync(); }
+        try
+        {
+            await _operationGate.WaitAsync();
+            try
+            {
+                if (IsOptimizing || Volatile.Read(ref _shutdown) == 1) return;
+                var details = await _cpuScanner.ScanDetailsAsync();
+                if (!IsOptimizing && Volatile.Read(ref _shutdown) == 0) CpuDetails = details;
+            }
+            finally { _operationGate.Release(); }
+        }
         catch { /* 扫描失败时保留旧列表 */ }
         finally { Interlocked.Exchange(ref _cpuRefreshRunning, 0); }
     }
 
-    /// <summary>结束明细列表中选中的一组进程（同名合并项会结束全部实例）。返回实际结束的个数。</summary>
-    public Task<int> EndCpuProcessesAsync(IReadOnlyList<int> pids) => Task.Run(() =>
-        pids.Count(pid => CpuUsageScanner.EndProcess(pid)));
+    /// <summary>按完整实例身份结束明细行内全部进程；返回逐个实例的真实结果。</summary>
+    public Task<IReadOnlyList<CpuProcessEndResult>> EndCpuProcessesAsync(CpuProcessItem item) =>
+        CpuUsageScanner.EndProcessesAsync(item.Instances);
 
     private void OnSnapshot(SystemSnapshot snapshot)
     {
+        if (Volatile.Read(ref _shutdown) == 1) return;
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            if (Volatile.Read(ref _shutdown) == 1) return;
             CpuUsage = snapshot.CpuUsage;
             MemoryUsage = snapshot.MemoryUsage;
             MemoryText = $"{ByteFormatter.Format((double)snapshot.MemoryUsedBytes)} / {ByteFormatter.Format((double)snapshot.MemoryTotalBytes)}";
@@ -187,39 +257,73 @@ public sealed class MainViewModel : ViewModelBase
 
     private async Task RefreshScanAsync()
     {
-        TempScanText = "扫描中…";
-        DeepScanText = "扫描中…";
+        int generation = Interlocked.Increment(ref _scanGeneration);
+        if (IsOptimizing || Volatile.Read(ref _shutdown) == 1) return;
 
-        // 每个子扫描独立容错：任一步失败不影响其余步骤，界面也不会卡在"扫描中"
+        await _operationGate.WaitAsync();
         try
         {
-            var tempDetails = await _tempCleaner.ScanDetailsAsync();
-            TempDetails = tempDetails;
-            TempScanText = $"可清理 {ByteFormatter.Format(tempDetails.Sum(d => d.Bytes))}";
+            if (!IsCurrentScan(generation) || IsOptimizing) return;
+            TempScanText = "扫描中…";
+            DeepScanText = "扫描中…";
+
+            // 每个子扫描独立容错；每次回写前核对代次，过期扫描不得覆盖新一轮结果。
+            try
+            {
+                var tempDetails = await _tempCleaner.ScanDetailsAsync();
+                if (!IsCurrentScan(generation)) return;
+                TempDetails = tempDetails;
+                TempScanText = $"可清理 {ByteFormatter.Format(tempDetails.Sum(d => d.Bytes))}";
+            }
+            catch { if (IsCurrentScan(generation)) TempScanText = "读取失败"; }
+
+            if (!IsCurrentScan(generation) || IsOptimizing) return;
+            try
+            {
+                var deepDetails = await _deepCleaner.ScanDetailsAsync();
+                if (!IsCurrentScan(generation)) return;
+                DeepDetails = deepDetails;
+                DeepScanText = $"可清理 {ByteFormatter.Format(deepDetails.Sum(d => d.Bytes))}";
+            }
+            catch { if (IsCurrentScan(generation)) DeepScanText = "读取失败"; }
+
+            if (!IsCurrentScan(generation) || IsOptimizing) return;
+            try
+            {
+                var memoryDetails = await _memoryOptimizer.ScanDetailsAsync();
+                if (!IsCurrentScan(generation)) return;
+                MemoryDetails = memoryDetails;
+            }
+            catch { /* 内存明细读取失败时保留旧值 */ }
+
+            if (!IsCurrentScan(generation) || IsOptimizing) return;
+            try
+            {
+                var blueScreens = await _blueScreenAnalyzer.ScanAsync();
+                if (!IsCurrentScan(generation)) return;
+                // 读取失败必须显示失败，不能显示“未发现蓝屏记录”这种伪健康结论
+                BlueScreenText = !blueScreens.Succeeded
+                    ? "蓝屏记录读取失败"
+                    : blueScreens.Events.Count > 0
+                        ? $"发现 {blueScreens.Events.Count} 次蓝屏{(blueScreens.Truncated ? "（仅统计最近 50 条）" : "")}"
+                        : "未发现蓝屏记录";
+            }
+            catch { if (IsCurrentScan(generation)) BlueScreenText = "读取失败"; }
+
+            if (!IsCurrentScan(generation) || IsOptimizing) return;
+            try
+            {
+                string startupCountText = await Task.Run(ReadStartupCountText);
+                if (!IsCurrentScan(generation)) return;
+                StartupCountText = startupCountText;
+            }
+            catch { if (IsCurrentScan(generation)) StartupCountText = "读取失败"; }
         }
-        catch { TempScanText = "读取失败"; }
-
-        try
-        {
-            var deepDetails = await _deepCleaner.ScanDetailsAsync();
-            DeepDetails = deepDetails;
-            DeepScanText = $"可清理 {ByteFormatter.Format(deepDetails.Sum(d => d.Bytes))}";
-        }
-        catch { DeepScanText = "读取失败"; }
-
-        try { MemoryDetails = await _memoryOptimizer.ScanDetailsAsync(); }
-        catch { /* 内存明细读取失败时保留旧值 */ }
-
-        try
-        {
-            var blueScreens = await _blueScreenAnalyzer.GetEventsAsync();
-            BlueScreenText = blueScreens.Count > 0 ? $"发现 {blueScreens.Count} 次蓝屏" : "未发现蓝屏记录";
-        }
-        catch { BlueScreenText = "读取失败"; }
-
-        try { await Task.Run(RefreshStartupCount); }
-        catch { /* RefreshStartupCount 内部已兜底 */ }
+        finally { _operationGate.Release(); }
     }
+
+    private bool IsCurrentScan(int generation) =>
+        generation == Volatile.Read(ref _scanGeneration) && Volatile.Read(ref _shutdown) == 0;
 
     private async Task OptimizeAsync()
     {
@@ -234,60 +338,85 @@ public sealed class MainViewModel : ViewModelBase
         if (steps == 0) { IsOptimizing = false; return; }
         int done = 0;
 
+        // 优化开始后，仍在途的旧扫描结果一律作废；清理则等待当前扫描退出同一操作闸门。
+        Interlocked.Increment(ref _scanGeneration);
         try
         {
-            if (doTemp)
+            ProgressText = "正在等待扫描完成…";
+            await _operationGate.WaitAsync();
+            try
             {
-                ProgressText = "正在清理临时文件…";
-                total.Merge(await _tempCleaner.CleanAsync());
-                ProgressValue = ++done * 100.0 / steps;
-            }
-
-            if (doDeep)
-            {
-                ProgressText = "正在深度清理垃圾文件…";
-                total.Merge(await _deepCleaner.CleanAsync());
-                ProgressValue = ++done * 100.0 / steps;
-            }
-
-            if (total.BytesFreed > 0)
-                summary.Add($"释放磁盘空间 {ByteFormatter.Format(total.BytesFreed)}");
-
-            if (doMemory)
-            {
-                ProgressText = "正在释放内存…";
-                var mem = await _memoryOptimizer.OptimizeAsync();
-                ProgressValue = ++done * 100.0 / steps;
-                summary.Add($"内存使用率 {mem.BeforeUsage:0.#}% → {mem.AfterUsage:0.#}%");
-            }
-
-            if (doCpuCool)
-            {
-                ProgressText = "正在为 CPU 降温…";
-                var cool = await _cpuScanner.CoolAsync();
-                ProgressValue = ++done * 100.0 / steps;
-                if (cool.Killed > 0 || cool.Demoted > 0)
+                if (Volatile.Read(ref _shutdown) == 1) return;
+                if (doTemp)
                 {
-                    var parts = new List<string>();
-                    if (cool.Killed > 0) parts.Add($"结束 {cool.Killed} 个高占用后台进程");
-                    if (cool.Demoted > 0) parts.Add($"{cool.Demoted} 个程序已降速");
-                    summary.Add("CPU 降温：" + string.Join("，", parts));
+                    ProgressText = "正在清理临时文件…";
+                    total.Merge(await _tempCleaner.CleanAsync());
+                    ProgressValue = ++done * 100.0 / steps;
                 }
-                else
+
+                if (doDeep)
                 {
-                    summary.Add("CPU 降温：没有发现需要处理的高占用程序");
+                    ProgressText = "正在深度清理垃圾文件…";
+                    total.Merge(await _deepCleaner.CleanAsync());
+                    ProgressValue = ++done * 100.0 / steps;
                 }
+
+                if (total.BytesFreed > 0)
+                    summary.Add($"释放磁盘空间 {ByteFormatter.Format(total.BytesFreed)}");
+
+                if (doMemory)
+                {
+                    ProgressText = "正在释放内存…";
+                    var mem = await _memoryOptimizer.OptimizeAsync();
+                    ProgressValue = ++done * 100.0 / steps;
+                    // 读取失败时显示明确失败，不能渲染成“0% → 0%”的伪结果
+                    if (mem.BeforeUsage is double before && mem.AfterUsage is double after)
+                        summary.Add($"内存使用率 {before:0.#}% → {after:0.#}%");
+                    else
+                        summary.Add("内存状态读取失败，未统计使用率变化");
+                    if (mem.StandbyListStatus != StandbyListPurgeStatus.Succeeded)
+                        summary.Add(mem.StandbyListStatus switch
+                        {
+                            StandbyListPurgeStatus.PrivilegeUnavailable
+                                => "系统权限不足，未清空待机内存列表",
+                            StandbyListPurgeStatus.Failed
+                                => $"待机内存列表清理失败：{mem.ErrorMessage ?? "未知原因"}",
+                            _ => "待机内存列表清理未执行",
+                        });
+                }
+
+                if (doCpuCool)
+                {
+                    ProgressText = "正在为 CPU 降温…";
+                    var cool = await _cpuScanner.CoolAsync();
+                    ProgressValue = ++done * 100.0 / steps;
+                    // 区分“没有候选”与“有候选但全部处理失败”，不把失败显示成“没有需要处理”
+                    if (cool.Candidates == 0)
+                    {
+                        summary.Add("CPU 降温：没有发现需要处理的高占用程序");
+                    }
+                    else
+                    {
+                        var parts = new List<string>();
+                        if (cool.Killed > 0) parts.Add($"结束 {cool.Killed} 个高占用后台进程");
+                        if (cool.Demoted > 0) parts.Add($"{cool.Demoted} 个程序已降速");
+                        if (cool.AlreadyExited > 0) parts.Add($"{cool.AlreadyExited} 个已自行退出");
+                        if (cool.Failed > 0) parts.Add($"{cool.Failed} 个处理失败（可能无权限）");
+                        summary.Add("CPU 降温：" + string.Join("，", parts));
+                    }
+                }
+
+                if (total.FilesSkipped > 0)
+                    summary.Add($"跳过 {total.FilesSkipped} 个被占用文件");
+                foreach (var note in total.Notes.Distinct())
+                    summary.Add(note);
+
+                ProgressText = "优化完成";
+                ResultText = summary.Count > 0
+                    ? "✔ " + string.Join("，", summary)
+                    : "✔ 已完成，没有发现需要清理的内容";
             }
-
-            if (total.FilesSkipped > 0)
-                summary.Add($"跳过 {total.FilesSkipped} 个被占用文件");
-            foreach (var note in total.Notes.Distinct())
-                summary.Add(note);
-
-            ProgressText = "优化完成";
-            ResultText = summary.Count > 0
-                ? "✔ " + string.Join("，", summary)
-                : "✔ 已完成，没有发现需要清理的内容";
+            finally { _operationGate.Release(); }
         }
         catch (Exception ex)
         {
@@ -297,7 +426,7 @@ public sealed class MainViewModel : ViewModelBase
         finally
         {
             IsOptimizing = false;
-            _ = RefreshScanAsync();
+            if (Volatile.Read(ref _shutdown) == 0) _ = RefreshScanAsync();
         }
     }
 }

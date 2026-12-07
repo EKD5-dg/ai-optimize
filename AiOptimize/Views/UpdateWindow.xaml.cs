@@ -13,15 +13,16 @@ public partial class UpdateWindow : Window
         InitializeComponent();
         _viewModel = new UpdateViewModel(update);
         DataContext = _viewModel;
-        Closed += (_, _) => _viewModel.CancelDownload();
+        Closed += (_, _) => _viewModel.CancelPendingOperations();
     }
 
     private void OnDownloadClick(object sender, RoutedEventArgs e) => _ = _viewModel.StartDownloadAsync();
 
-    private void OnInstallClick(object sender, RoutedEventArgs e)
+    private async void OnInstallClick(object sender, RoutedEventArgs e)
     {
-        _viewModel.InstallNow();
-        Application.Current.Shutdown(); // 退出自身，避免安装程序无法覆盖正在运行的文件
+        // 只有安装前复核通过且进程确实启动后才退出，失败时保留窗口供重试。
+        if (await _viewModel.InstallNowAsync())
+            Application.Current.Shutdown();
     }
 
     private void OnLaterClick(object sender, RoutedEventArgs e) => Close();

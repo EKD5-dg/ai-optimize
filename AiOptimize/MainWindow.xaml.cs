@@ -1,5 +1,7 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using AiOptimize.Services;
 using AiOptimize.ViewModels;
@@ -20,8 +22,58 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        FitToWorkArea();
         // 纯展示窗口：拦掉搜狗等 IME 注入的 64Hz UI 定时器，避免空转耗 CPU
         ImeTimerGuard.Install();
+    }
+
+    /// <summary>按当前显示器实际 WorkArea 调整初始尺寸，并将物理像素换算为当前 DPI 下的 WPF 单位。</summary>
+    private void FitToWorkArea()
+    {
+        if (PresentationSource.FromVisual(this) is not HwndSource source || source.CompositionTarget is null) return;
+        IntPtr monitor = MonitorFromWindow(source.Handle, MonitorDefaultToNearest);
+        var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return;
+
+        var transform = source.CompositionTarget.TransformFromDevice;
+        var topLeft = transform.Transform(new Point(info.WorkArea.Left, info.WorkArea.Top));
+        var bottomRight = transform.Transform(new Point(info.WorkArea.Right, info.WorkArea.Bottom));
+        var workArea = new Rect(topLeft, bottomRight);
+        if (workArea.Width <= 0 || workArea.Height <= 0) return;
+
+        MinWidth = Math.Min(840, workArea.Width);
+        MinHeight = Math.Min(680, workArea.Height);
+        Width = Math.Min(940, workArea.Width);
+        Height = Math.Min(800, workArea.Height);
+        Left = workArea.Left + Math.Max(0, (workArea.Width - Width) / 2);
+        Top = workArea.Top + Math.Max(0, (workArea.Height - Height) / 2);
+    }
+
+    private const uint MonitorDefaultToNearest = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public NativeRect Monitor;
+        public NativeRect WorkArea;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
     }
 
     protected override async void OnContentRendered(EventArgs e)
@@ -139,19 +191,36 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>明细列表「结束」：确认后结束该行全部同名进程，完成即刷新列表。</summary>
+    /// <summary>明细列表「结束」：确认后按实例身份结束该行全部进程，完成即刷新列表。</summary>
     private async void OnEndCpuProcessClick(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not AiOptimize.Models.CpuProcessItem item) return;
         var confirm = MessageBox.Show(this,
-            $"确定结束「{item.Name}」的 {item.Pids.Count} 个进程吗？\n未保存的数据可能会丢失。",
+            $"确定结束「{item.Name}」的 {item.Instances.Count} 个进程吗？\n未保存的数据可能会丢失。",
             "结束进程", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.OK) return;
 
-        int ended = await _viewModel.EndCpuProcessesAsync(item.Pids);
-        _viewModel.ResultText = ended == item.Pids.Count
-            ? $"已结束 {item.Name}"
-            : $"已结束 {ended}/{item.Pids.Count} 个进程（其余可能已退出或无权限）";
+        var results = await _viewModel.EndCpuProcessesAsync(item);
+        int ended = results.Count(r => r.Succeeded);
+        if (ended == results.Count)
+        {
+            _viewModel.ResultText = $"已结束 {item.Name}";
+        }
+        else
+        {
+            var reasons = results.Where(r => !r.Succeeded)
+                .GroupBy(r => r.Status switch
+                {
+                    CpuProcessEndStatus.Protected => "关键进程受保护",
+                    CpuProcessEndStatus.IdentityMismatch => "PID 已被复用，已放弃",
+                    CpuProcessEndStatus.InvalidIdentity => "无法确认进程身份",
+                    CpuProcessEndStatus.TimedOut => "等待退出超时",
+                    CpuProcessEndStatus.Failed => "无权限或结束失败",
+                    _ => "未知原因",
+                }, StringComparer.OrdinalIgnoreCase)
+                .Select(g => $"{g.Key}×{g.Count()}");
+            _viewModel.ResultText = $"已结束 {ended}/{results.Count} 个进程（{string.Join("，", reasons)}）";
+        }
         await _viewModel.RefreshCpuDetailsAsync();
     }
 
@@ -173,11 +242,11 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
-    protected override void OnClosed(EventArgs e)
+    protected override async void OnClosed(EventArgs e)
     {
         _memoryDetailTimer?.Stop();
         _cpuDetailTimer?.Stop();
-        _viewModel.Shutdown();
-        base.OnClosed(e);
+        try { await _viewModel.ShutdownAsync(); }
+        finally { base.OnClosed(e); }
     }
 }

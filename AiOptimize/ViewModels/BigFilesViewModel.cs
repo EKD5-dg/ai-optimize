@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using AiOptimize.Models;
@@ -28,12 +29,17 @@ public sealed class BigFilesViewModel : ViewModelBase
     /// <summary>窗口关闭时取消全盘扫描。</summary>
     public void Cancel() => _cts.Cancel();
 
+    private bool _hasFailedRoots;
+
     private async Task ScanAsync()
     {
         try
         {
-            var files = await BigFileScanner.ScanAsync(cancellationToken: _cts.Token);
-            foreach (var file in files) Items.Add(new BigFileItemViewModel(this, file));
+            var scan = await BigFileScanner.ScanAsync(cancellationToken: _cts.Token);
+            foreach (var file in scan.Files) Items.Add(new BigFileItemViewModel(this, file));
+            _hasFailedRoots = scan.FailedRoots.Count > 0;
+            if (_hasFailedRoots)
+                FailedRootsText = $"以下位置未能完成扫描，结果可能不完整：{string.Join("、", scan.FailedRoots)}";
         }
         catch (OperationCanceledException)
         {
@@ -52,6 +58,9 @@ public sealed class BigFilesViewModel : ViewModelBase
         UpdateStatus();
     }
 
+    private string _failedRootsText = "";
+    public string FailedRootsText { get => _failedRootsText; set => SetProperty(ref _failedRootsText, value); }
+
     internal void Remove(BigFileItemViewModel item)
     {
         Items.Remove(item);
@@ -60,9 +69,10 @@ public sealed class BigFilesViewModel : ViewModelBase
 
     private void UpdateStatus()
     {
+        string incomplete = _hasFailedRoots ? "（部分位置未能扫描，结果不完整）" : "";
         StatusText = Items.Count == 0
-            ? "没有找到 100 MB 以上的大文件。"
-            : $"共找到 {Items.Count} 个大文件，合计 {ByteFormatter.Format(Items.Sum(i => i.Bytes))}。删除的文件会进入回收站，可随时恢复。";
+            ? $"没有找到 100 MB 以上的大文件{incomplete}"
+            : $"共找到 {Items.Count} 个大文件，合计 {ByteFormatter.Format(Items.Sum(i => i.Bytes))}{incomplete}。删除会尽量移入回收站；超大文件或不受支持的位置会拒绝删除以免不可恢复";
     }
 }
 
@@ -119,10 +129,13 @@ public sealed class BigFileItemViewModel
     {
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_file.FullPath}\"")
+            var startInfo = new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
             {
-                UseShellExecute = true,
-            })?.Dispose();
+                UseShellExecute = false,
+            };
+            startInfo.ArgumentList.Add($"/select,{_file.FullPath}");
+            Process.Start(startInfo)?.Dispose();
         }
         catch (Exception ex)
         {
@@ -149,7 +162,7 @@ public sealed class BigFileItemViewModel
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"删除失败：{ex.Message}\n文件可能正在被其他程序使用。", "大文件查找",
+            MessageBox.Show($"未能删除：{ex.Message}", "大文件查找",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

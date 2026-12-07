@@ -14,18 +14,18 @@ public sealed class BytesToTextConverter : IValueConverter
         if (ReferenceEquals(value, DependencyProperty.UnsetValue)) return DependencyProperty.UnsetValue;
         return value switch
         {
-        long l => ByteFormatter.Format(l),
-        ulong u => ByteFormatter.Format(u),
-        double d => ByteFormatter.Format(d),
-        int i => ByteFormatter.Format(i),
-        uint ui => ByteFormatter.Format(ui),
-        short s => ByteFormatter.Format(s),
-        ushort us => ByteFormatter.Format(us),
-        byte b => ByteFormatter.Format(b),
-        float f => ByteFormatter.Format(f),
-        decimal m => ByteFormatter.Format((double)m),
-        IConvertible c => ByteFormatter.Format(c.ToDouble(culture)),
-        _ => DependencyProperty.UnsetValue,
+            long l => ByteFormatter.Format(l),
+            ulong u => ByteFormatter.Format(u),
+            double d => ByteFormatter.Format(d),
+            int i => ByteFormatter.Format(i),
+            uint ui => ByteFormatter.Format(ui),
+            short s => ByteFormatter.Format(s),
+            ushort us => ByteFormatter.Format(us),
+            byte b => ByteFormatter.Format(b),
+            float f => ByteFormatter.Format(f),
+            decimal m => ByteFormatter.Format((double)m),
+            IConvertible c => ByteFormatter.Format(c.ToDouble(culture)),
+            _ => DependencyProperty.UnsetValue,
         };
     }
 

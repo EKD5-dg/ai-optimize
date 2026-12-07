@@ -29,61 +29,89 @@ public sealed class DeepCleaner
         new("Edge", "msedge", Path.Combine(LocalAppData, "Microsoft", "Edge", "User Data")),
     };
 
-    public Task<IReadOnlyList<ScanItem>> ScanDetailsAsync() => Task.Run<IReadOnlyList<ScanItem>>(() =>
-    {
-        var items = new List<ScanItem>();
-        foreach (var browser in Browsers)
+    public Task<IReadOnlyList<ScanItem>> ScanDetailsAsync(CancellationToken cancellationToken = default)
+        => Task.Run<IReadOnlyList<ScanItem>>(() =>
         {
-            long size = GetBrowserCacheDirs(browser).Sum(FileCleanupHelper.GetDirectorySize);
-            items.Add(new($"{browser.DisplayName} 浏览器缓存", size));
-        }
-        items.Add(new("Windows 更新缓存",
-            FileCleanupHelper.GetDirectorySize(Path.Combine(WindowsDir, "SoftwareDistribution", "Download"))));
-        items.Add(new("缩略图缓存",
-            FileCleanupHelper.GetFilesSize(Path.Combine(LocalAppData, @"Microsoft\Windows\Explorer"), "thumbcache_*.db")));
-        items.Add(new("系统错误报告",
-            FileCleanupHelper.GetDirectorySize(Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportQueue"))
-            + FileCleanupHelper.GetDirectorySize(Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportArchive"))));
-        items.Add(new("预读文件",
-            FileCleanupHelper.GetFilesSize(Path.Combine(WindowsDir, "Prefetch"), "*.pf")));
-        return items;
-    });
+            var items = new List<ScanItem>();
+            foreach (var browser in Browsers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long size = 0;
+                foreach (string directory in GetBrowserCacheDirs(browser))
+                    size += FileCleanupHelper.GetDirectorySize(directory, cancellationToken);
+                items.Add(new($"{browser.DisplayName} 浏览器缓存", size));
+            }
 
-    public Task<CleanResult> CleanAsync() => Task.Run(() =>
+            cancellationToken.ThrowIfCancellationRequested();
+            items.Add(new("Windows 更新缓存",
+                FileCleanupHelper.GetDirectorySize(Path.Combine(WindowsDir, "SoftwareDistribution", "Download"),
+                    cancellationToken)));
+            items.Add(new("缩略图缓存",
+                FileCleanupHelper.GetFilesSize(Path.Combine(LocalAppData, @"Microsoft\Windows\Explorer"),
+                    "thumbcache_*.db", cancellationToken)));
+            items.Add(new("系统错误报告",
+                FileCleanupHelper.GetDirectorySize(Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportQueue"),
+                    cancellationToken)
+                + FileCleanupHelper.GetDirectorySize(Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportArchive"),
+                    cancellationToken)));
+            items.Add(new("预读文件",
+                FileCleanupHelper.GetFilesSize(Path.Combine(WindowsDir, "Prefetch"), "*.pf", cancellationToken)));
+            return items;
+        }, cancellationToken);
+
+    public Task<CleanResult> CleanAsync(CancellationToken cancellationToken = default) => Task.Run(() =>
     {
         var result = new CleanResult();
         foreach (var browser in Browsers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var processes = Process.GetProcessesByName(browser.ProcessName);
-            bool anyWindow = processes.Any(p => { try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; } });
-            var action = DecideBrowserAction(processes.Length > 0, anyWindow);
-
-            switch (action)
+            try
             {
-                case BrowserCleanAction.Skip:
-                    result.Notes.Add($"{browser.DisplayName} 正在使用中，已跳过其缓存（关闭浏览器后可清理）");
-                    break;
-                case BrowserCleanAction.CloseBackgroundThenClean:
-                    CloseProcesses(processes);
-                    foreach (var cacheDir in GetBrowserCacheDirs(browser))
-                        FileCleanupHelper.DeleteDirectoryContents(cacheDir, result);
-                    result.Notes.Add($"已结束 {browser.DisplayName} 后台驻留进程并清理其缓存");
-                    break;
-                default:
-                    foreach (var cacheDir in GetBrowserCacheDirs(browser))
-                        FileCleanupHelper.DeleteDirectoryContents(cacheDir, result);
-                    break;
-            }
+                bool anyWindow = processes.Any(p =>
+                {
+                    try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; }
+                });
+                var action = DecideBrowserAction(processes.Length > 0, anyWindow);
 
-            foreach (var p in processes) p.Dispose();
+                switch (action)
+                {
+                    case BrowserCleanAction.Skip:
+                        result.Notes.Add($"{browser.DisplayName} 正在使用中，已跳过其缓存（关闭浏览器后可清理）");
+                        break;
+                    case BrowserCleanAction.CloseBackgroundThenClean:
+                        bool exited = CloseProcesses(processes, cancellationToken);
+                        bool stillRunning = HasRunningProcesses(browser.ProcessName);
+                        if (!exited || stillRunning)
+                        {
+                            result.Notes.Add($"未能确认 {browser.DisplayName} 已完全退出，已跳过其缓存");
+                            break;
+                        }
+
+                        CleanBrowserCache(browser, result, cancellationToken);
+                        result.Notes.Add($"已确认 {browser.DisplayName} 后台进程退出并清理其缓存");
+                        break;
+                    default:
+                        CleanBrowserCache(browser, result, cancellationToken);
+                        break;
+                }
+            }
+            finally
+            {
+                foreach (var p in processes) p.Dispose();
+            }
         }
 
         foreach (var dir in GetSystemCleanupDirs())
-            FileCleanupHelper.DeleteDirectoryContents(dir, result);
-        FileCleanupHelper.DeleteFiles(Path.Combine(LocalAppData, @"Microsoft\Windows\Explorer"), "thumbcache_*.db", result);
-        FileCleanupHelper.DeleteFiles(Path.Combine(WindowsDir, "Prefetch"), "*.pf", result);
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FileCleanupHelper.DeleteDirectoryContents(dir, result, cancellationToken);
+        }
+        FileCleanupHelper.DeleteFiles(Path.Combine(LocalAppData, @"Microsoft\Windows\Explorer"),
+            "thumbcache_*.db", result, cancellationToken);
+        FileCleanupHelper.DeleteFiles(Path.Combine(WindowsDir, "Prefetch"), "*.pf", result, cancellationToken);
         return result;
-    });
+    }, cancellationToken);
 
     /// <summary>深度清理的系统目录（供守卫测试校验，防止清理范围被误改）。</summary>
     internal static IReadOnlyList<string> GetSystemCleanupDirs() => new[]
@@ -100,25 +128,73 @@ public sealed class DeepCleaner
         return anyWindow ? BrowserCleanAction.Skip : BrowserCleanAction.CloseBackgroundThenClean;
     }
 
-    private static void CloseProcesses(Process[] processes)
+    private static void CleanBrowserCache(BrowserTarget browser, CleanResult result,
+        CancellationToken cancellationToken)
     {
-        // 先优雅关闭（后台驻留进程通常无窗口，CloseMainWindow 会返回 false，但不影响后续 Kill）
-        foreach (var p in processes)
+        foreach (var cacheDir in GetBrowserCacheDirs(browser))
         {
-            try { p.CloseMainWindow(); } catch { }
+            cancellationToken.ThrowIfCancellationRequested();
+            FileCleanupHelper.DeleteDirectoryContents(cacheDir, result, cancellationToken);
         }
-        foreach (var p in processes)
+    }
+
+    private static bool CloseProcesses(Process[] processes, CancellationToken cancellationToken)
+    {
+        try
         {
-            try { p.WaitForExit(2000); } catch { }
+            // 先优雅关闭（后台驻留进程通常无窗口，CloseMainWindow 会返回 false，但不影响后续 Kill）。
+            foreach (var p in processes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { p.CloseMainWindow(); } catch { }
+            }
+            foreach (var p in processes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { p.WaitForExit(2000); } catch { }
+            }
+
+            // 未退出的再强杀，避免损坏浏览器 profile。
+            foreach (var p in processes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { if (!p.HasExited) p.Kill(); } catch { }
+            }
+            foreach (var p in processes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { p.WaitForExit(3000); } catch { }
+            }
         }
-        // 未退出的再强杀，避免损坏浏览器 profile
-        foreach (var p in processes)
+        catch (OperationCanceledException)
         {
-            try { if (!p.HasExited) p.Kill(); } catch { }
+            // 若取消发生在结束浏览器的途中，先停止尚未退出的目标进程，不让后台操作脱离取消语义。
+            foreach (var p in processes)
+            {
+                try { if (!p.HasExited) p.Kill(); } catch { }
+            }
+            foreach (var p in processes)
+            {
+                try { p.WaitForExit(3000); } catch { }
+            }
+            throw;
         }
-        foreach (var p in processes)
+
+        // HasExited/WaitForExit 的任何异常都按“未确认退出”处理，绝不继续清缓存。
+        try { return processes.All(p => p.HasExited); }
+        catch { return false; }
+    }
+
+    private static bool HasRunningProcesses(string processName)
+    {
+        Process[] remaining;
+        try { remaining = Process.GetProcessesByName(processName); }
+        catch { return true; }
+
+        try { return remaining.Length > 0; }
+        finally
         {
-            try { p.WaitForExit(3000); } catch { }
+            foreach (var process in remaining) process.Dispose();
         }
     }
 

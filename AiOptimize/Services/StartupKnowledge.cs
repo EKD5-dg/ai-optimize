@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace AiOptimize.Services;
 
 public enum StartupAdvice
@@ -62,9 +64,48 @@ public static class StartupKnowledge
             {
                 if (name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
                     command.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                {
+                    // “建议保留”不能只凭关键词：路径伪装的程序也会命中 SecurityHealth 等名称。
+                    // Keep 级别必须程序路径落在系统/Program Files 目录，否则降级为 Unknown 并提示确认来源。
+                    if (entry.Advice == StartupAdvice.Keep && !IsTrustedProgramPath(command))
+                        return new StartupInfo(
+                            $"{entry.Description}。但程序路径不在常见系统/安装目录，仅名称匹配，请先确认来源再决定保留",
+                            StartupAdvice.Unknown);
                     return new StartupInfo(entry.Description, entry.Advice);
+                }
             }
         }
         return Fallback;
+    }
+
+    internal static bool IsTrustedProgramPath(string command)
+    {
+        string path = CommandPathFormatter.Clean(command);
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path)) return false;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            foreach (string root in GetTrustedRoots())
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                if (FileCleanupHelper.IsSameOrDescendant(root, full)) return true;
+            }
+        }
+        catch { return false; }
+        return false;
+    }
+
+    private static IEnumerable<string> GetTrustedRoots()
+    {
+        var folders = new[]
+        {
+            Environment.SpecialFolder.Windows,
+            Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86,
+            Environment.SpecialFolder.CommonProgramFiles,
+            Environment.SpecialFolder.CommonProgramFilesX86,
+        };
+        foreach (var folder in folders)
+            yield return Environment.GetFolderPath(folder);
     }
 }

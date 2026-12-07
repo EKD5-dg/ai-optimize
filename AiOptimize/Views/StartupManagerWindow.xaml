@@ -69,6 +69,7 @@
                                            Foreground="{StaticResource SubTextBrush}" FontSize="11"
                                            VerticalAlignment="Center" Margin="12,0"/>
                                 <ToggleButton Grid.Column="2" Style="{StaticResource ToggleSwitch}"
+                                              AutomationProperties.Name="{Binding Name, StringFormat='启动项开关：{0}'}"
                                               IsChecked="{Binding IsEnabled, Mode=TwoWay}"
                                               VerticalAlignment="Center"/>
                             </Grid>

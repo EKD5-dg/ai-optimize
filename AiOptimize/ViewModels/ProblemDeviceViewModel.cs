@@ -25,15 +25,16 @@ public sealed class ProblemDeviceViewModel : ViewModelBase
     {
         try
         {
+            // Scan() 失败会抛异常：必须显示“扫描失败”，不能把读取失败当成“所有硬件正常”。
             var devices = await Task.Run(() => ProblemDeviceScanner.Scan());
             foreach (var d in devices) Items.Add(new ProblemDeviceItemViewModel(d));
             StatusText = Items.Count == 0
-                ? "✅ 未发现异常设备，所有硬件运行正常"
+                ? "✅ 未发现异常设备"
                 : $"发现 {Items.Count} 个设备可能需要关注";
         }
         catch (Exception ex)
         {
-            StatusText = $"扫描失败：{ex.Message}";
+            StatusText = $"扫描失败：{ex.Message}（未能确认设备状态，不代表硬件正常）";
         }
         finally
         {
@@ -42,7 +43,7 @@ public sealed class ProblemDeviceViewModel : ViewModelBase
     }
 }
 
-public sealed class ProblemDeviceItemViewModel
+public sealed class ProblemDeviceItemViewModel : ViewModelBase
 {
     private readonly ProblemDevice _device;
 
@@ -50,7 +51,7 @@ public sealed class ProblemDeviceItemViewModel
     {
         _device = device;
         OpenDeviceManagerCommand = new RelayCommand(_ => OpenInDeviceManager());
-        UpdateDriverCommand = new RelayCommand(_ => UpdateDriver());
+        UpdateDriverCommand = new RelayCommand(_ => RescanDevices(), _ => !IsRescanning);
     }
 
     public string Name => _device.Name;
@@ -59,16 +60,28 @@ public sealed class ProblemDeviceItemViewModel
     public RelayCommand OpenDeviceManagerCommand { get; }
     public RelayCommand UpdateDriverCommand { get; }
 
+    private bool _isRescanning;
+    public bool IsRescanning
+    {
+        get => _isRescanning;
+        private set
+        {
+            if (SetProperty(ref _isRescanning, value)) UpdateDriverCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     private void OpenInDeviceManager()
     {
         try
         {
-            // 打开设备管理器并定位到该设备
-            Process.Start(new ProcessStartInfo
+            // 打开设备管理器：.msc 需经 mmc.exe，全部走 System32 绝对路径 + ArgumentList
+            var startInfo = new ProcessStartInfo(SystemToolPaths.GetToolPath("mmc.exe"))
             {
-                FileName = "devmgmt.msc",
-                UseShellExecute = true,
-            })?.Dispose();
+                WorkingDirectory = SystemToolPaths.System32Directory,
+                UseShellExecute = false,
+            };
+            startInfo.ArgumentList.Add(SystemToolPaths.GetToolPath("devmgmt.msc"));
+            Process.Start(startInfo)?.Dispose();
         }
         catch (Exception ex)
         {
@@ -77,27 +90,19 @@ public sealed class ProblemDeviceItemViewModel
         }
     }
 
-    private void UpdateDriver()
+    private async void RescanDevices()
     {
+        if (IsRescanning) return;
+        IsRescanning = true;
         try
         {
-            // 使用 pnputil 尝试更新驱动
-            var psi = new ProcessStartInfo
-            {
-                FileName = "pnputil.exe",
-                Arguments = "/scan-devices",
-                UseShellExecute = true,
-                Verb = "runas",
-            };
-            Process.Start(psi)?.Dispose();
-            MessageBox.Show(
-                "已触发系统扫描硬件改动。\n\n如果 Windows 找到新驱动，会自动下载安装。\n也可以点击「打开设备管理器」手动更新。",
-                "驱动更新", MessageBoxButton.OK, MessageBoxImage.Information);
+            var result = await ProblemDeviceScanner.RescanDevicesAsync();
+            MessageBox.Show(result.Message, "硬件改动扫描",
+                MessageBoxButton.OK, result.Succeeded ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
-        catch (Exception ex)
+        finally
         {
-            MessageBox.Show($"更新驱动失败：{ex.Message}\n\n请尝试手动打开设备管理器更新。",
-                "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+            IsRescanning = false;
         }
     }
 }

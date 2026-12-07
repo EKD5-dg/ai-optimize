@@ -34,7 +34,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="打开设备管理器" Style="{StaticResource LinkButton}"
                                             Command="{Binding OpenDeviceManagerCommand}" Margin="0,0,12,0"/>
-                                    <Button Content="尝试自动修复" Style="{StaticResource LinkButton}"
+                                    <Button Content="扫描硬件改动" Style="{StaticResource LinkButton}"
                                             Command="{Binding UpdateDriverCommand}"/>
                                 </StackPanel>
                             </StackPanel>
@@ -47,7 +47,7 @@
         <!-- 底部提示 -->
         <TextBlock Grid.Row="3" Margin="0,12,0,0" TextWrapping="Wrap"
                    Foreground="{StaticResource SubTextBrush}" FontSize="12">
-            提示：如果自动修复无效，请点击「打开设备管理器」，找到对应设备 → 右键 → 更新驱动程序
+            提示：「扫描硬件改动」只会让系统重新检测设备，不会自动下载安装驱动。如需修复，请点击「打开设备管理器」，找到对应设备 → 右键 → 更新驱动程序
         </TextBlock>
     </Grid>
 </Window>

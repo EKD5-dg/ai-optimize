@@ -29,27 +29,31 @@ public sealed class BlueScreenViewModel : ViewModelBase
         try
         {
             // 事件读取与上下文探测并行执行，互不阻塞
-            var eventsTask = new BlueScreenAnalyzer().GetEventsAsync();
+            var scanTask = new BlueScreenAnalyzer().ScanAsync();
             var contextTask = BlueScreenContextProbe.ProbeAsync();
-            await Task.WhenAll(eventsTask, contextTask);
+            await Task.WhenAll(scanTask, contextTask);
 
-            var events = eventsTask.Result;
-            foreach (var item in events) Items.Add(new BlueScreenItemViewModel(item));
-            EmptyText = Items.Count == 0 ? "未发现蓝屏记录，系统运行良好 ✔" : "";
+            var scan = scanTask.Result;
+            foreach (var item in scan.Events) Items.Add(new BlueScreenItemViewModel(item));
+            // 读取失败 ≠ 没有蓝屏：必须明确区分“查询未成功”与“确实没有记录”。
+            EmptyText = scan.Succeeded
+                ? Items.Count == 0 ? "未发现蓝屏记录，系统运行良好 ✔" : ""
+                : $"读取蓝屏记录失败：{scan.Error}（不代表系统没有蓝屏）";
             if (Items.Count > 0 || contextTask.Result.Hints.Count > 0)
             {
-                BuildSummary(events, contextTask.Result);
+                BuildSummary(scan, contextTask.Result);
             }
         }
         catch (Exception ex)
         {
-            EmptyText = $"读取蓝屏记录失败：{ex.Message}";
+            EmptyText = $"读取蓝屏记录失败：{ex.Message}（不代表系统没有蓝屏）";
         }
     }
 
     /// <summary>汇总环境风险提示 + 崩溃历史统计。</summary>
-    private void BuildSummary(IReadOnlyList<BlueScreenEvent> events, BlueScreenContext context)
+    private void BuildSummary(BlueScreenScanResult scan, BlueScreenContext context)
     {
+        var events = scan.Events;
         // 环境风险提示
         foreach (var hint in context.Hints)
         {
@@ -71,7 +75,7 @@ public sealed class BlueScreenViewModel : ViewModelBase
                     repeated ? ContextSeverity.High : ContextSeverity.Info));
             }
             SummaryLines.Add(new SummaryLineViewModel(
-                $"共 {events.Count} 条蓝屏记录，最近一次：{events.Max(e => e.Time):yyyy/MM/dd HH:mm}。",
+                $"共 {events.Count} 条蓝屏记录{(scan.Truncated ? $"（仅统计最近 {BlueScreenAnalyzer.MaxEvents} 条，可能还有更早的记录）" : "")}，最近一次：{events.Max(e => e.Time):yyyy/MM/dd HH:mm}。",
                 ContextSeverity.Info));
         }
 
@@ -122,7 +126,7 @@ public sealed class BlueScreenItemViewModel
     public string Cause => _e.Cause;
     public string Advice => _e.Advice;
     public string? DumpPath => _e.DumpPath;
-    public string ParamsText { get; }
+    public string ParamsText { get; } = "";
     public string? ParamHint { get; }
     public string DumpStateText { get; }
     public bool DumpMissing { get; }

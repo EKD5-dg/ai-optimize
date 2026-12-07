@@ -60,19 +60,22 @@ public sealed class CDriveCleanViewModel : ViewModelBase
         _ = ScanAsync();
     }
 
-    /// <summary>窗口关闭时取消正在进行的清理（DISM 等外部命令会被终止）。</summary>
+    /// <summary>窗口关闭时取消扫描与清理（删除逐文件响应取消，外部命令先终止再退出）。</summary>
     public void Cancel() => _cts.Cancel();
 
     internal void OnSelectionChanged() => CleanCommand.RaiseCanExecuteChanged();
 
     private async Task ScanAsync()
     {
+        // 窗口已关闭：不再启动新的扫描，避免关闭后继续整盘枚举
+        if (_cts.IsCancellationRequested) return;
+
         // 扫描期间保持忙碌：避免分类列表尚未就绪时就能勾选或点击“开始清理”
         IsBusy = true;
         try
         {
             var driveTask = Task.Run(QuerySystemDrive);
-            var categories = await _cleaner.ScanAsync();
+            var categories = await _cleaner.ScanAsync(_cts.Token);
             Categories.Clear();
             foreach (var category in categories)
                 Categories.Add(new CategoryItemViewModel(category, OnSelectionChanged));
@@ -83,13 +86,17 @@ public sealed class CDriveCleanViewModel : ViewModelBase
                 ? $"共发现约 {ByteFormatter.Format(total)} 可清理空间，勾选项目后点击下方按钮开始"
                 : "没有发现明显的垃圾文件。";
         }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口打断扫描属于正常退出，不再报错也不重扫
+        }
         catch (Exception ex)
         {
             StatusText = $"扫描失败：{ex.Message}";
         }
         finally
         {
-            IsBusy = false;
+            if (!_cts.IsCancellationRequested) IsBusy = false;
         }
     }
 

@@ -61,7 +61,8 @@ $sizes = @(256, 64, 48, 32, 16)
 $images = @{}
 foreach ($sz in $sizes) { $images[$sz] = New-IconPng $sz }
 
-$icoPath = "c:\Users\macan\Desktop\ai-optimize\AiOptimize\app.ico"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$icoPath = Join-Path $repoRoot "AiOptimize\app.ico"
 $fs = [System.IO.File]::Create($icoPath)
 $bw = New-Object System.IO.BinaryWriter($fs)
 # ICONDIR
@@ -80,5 +81,6 @@ foreach ($sz in $sizes) { $bw.Write([byte[]]$images[$sz]) }
 $bw.Close(); $fs.Close()
 
 # 同时导出一张预览 PNG
-[System.IO.File]::WriteAllBytes("c:\Users\macan\Desktop\ai-optimize\installer\icon-preview.png", [byte[]]$images[256])
+$previewPath = Join-Path $PSScriptRoot "icon-preview.png"
+[System.IO.File]::WriteAllBytes($previewPath, [byte[]]$images[256])
 Write-Output "ICO 生成完成: $icoPath ($([math]::Round((Get-Item $icoPath).Length/1KB,1)) KB)"

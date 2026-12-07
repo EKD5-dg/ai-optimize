@@ -13,7 +13,6 @@
     <Grid Margin="24,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -32,8 +31,11 @@
                     Click="OnHelpClick" VerticalAlignment="Center" Margin="0,0,4,0"/>
         </Grid>
 
+        <!-- 小屏时监控区与优化项一起滚动，标题和底部操作始终可见。 -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
         <!-- 实时监控区 -->
-        <Grid Grid.Row="1" Margin="0,0,0,16">
+        <Grid Margin="0,0,0,16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
@@ -128,8 +130,7 @@
         </Grid>
 
         <!-- 优化项列表 -->
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <StackPanel>
+        <StackPanel>
                 <Border Style="{StaticResource Card}" Margin="0,4">
                     <StackPanel>
                         <Grid>
@@ -139,10 +140,10 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox IsChecked="{Binding IsTempSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
+                            <CheckBox AutomationProperties.Name="临时文件清理" IsChecked="{Binding IsTempSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Margin="12,0">
                                 <TextBlock Text="临时文件清理" FontSize="15" FontWeight="SemiBold"/>
-                                <TextBlock Text="清理系统/用户临时目录与回收站" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                <TextBlock Text="清理系统/用户临时目录与回收站" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                             </StackPanel>
                             <TextBlock Grid.Column="2" Text="{Binding TempScanText}"
                                        Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
@@ -158,9 +159,9 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                         <TextBlock Grid.Column="1" Text="{Binding Bytes, Converter={StaticResource BytesToText}}"
-                                                   Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                                   Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                     </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -177,10 +178,10 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox IsChecked="{Binding IsDeepSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
+                            <CheckBox AutomationProperties.Name="深度垃圾清理" IsChecked="{Binding IsDeepSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Margin="12,0">
                                 <TextBlock Text="深度垃圾清理" FontSize="15" FontWeight="SemiBold"/>
-                                <TextBlock Text="浏览器缓存、系统更新缓存、缩略图、错误报告等" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                <TextBlock Text="浏览器缓存、系统更新缓存、缩略图、错误报告等" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                             </StackPanel>
                             <TextBlock Grid.Column="2" Text="{Binding DeepScanText}"
                                        Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
@@ -196,9 +197,9 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                         <TextBlock Grid.Column="1" Text="{Binding Bytes, Converter={StaticResource BytesToText}}"
-                                                   Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                                   Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                     </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -215,10 +216,10 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox IsChecked="{Binding IsMemorySelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
+                            <CheckBox AutomationProperties.Name="内存释放" IsChecked="{Binding IsMemorySelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Margin="12,0">
                                 <TextBlock Text="内存释放" FontSize="15" FontWeight="SemiBold"/>
-                                <TextBlock Text="压缩进程工作集并清空系统待机内存" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                <TextBlock Text="压缩进程工作集并清空系统待机内存" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                             </StackPanel>
                             <TextBlock Grid.Column="2" Text="{Binding MemoryInfoText}"
                                        Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
@@ -237,9 +238,9 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                             <TextBlock Grid.Column="1" Text="{Binding Bytes, Converter={StaticResource BytesToText}}"
-                                                       Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                                       Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -257,10 +258,10 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox IsChecked="{Binding IsCpuCoolSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
+                            <CheckBox AutomationProperties.Name="CPU 降温" IsChecked="{Binding IsCpuCoolSelected}" IsEnabled="{Binding IsNotOptimizing}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Margin="12,0">
                                 <TextBlock Text="CPU 降温" FontSize="15" FontWeight="SemiBold"/>
-                                <TextBlock Text="结束无窗口的高占用后台进程；有窗口的程序只降速不关闭" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                                <TextBlock Text="结束无窗口的高占用后台进程；有窗口的程序只降速不关闭" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                             </StackPanel>
                             <TextBlock Grid.Column="2" Text="占用超 50% 才处理" Foreground="{StaticResource SubTextBrush}"
                                        FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -282,7 +283,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="30,0,12,0">
                             <TextBlock Text="启动项管理" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="查看并控制开机自动启动的程序" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                            <TextBlock Text="查看并控制开机自动启动的程序" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                         </StackPanel>
                         <TextBlock Grid.Column="1" Text="{Binding StartupCountText}"
                                    Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
@@ -300,7 +301,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="30,0,12,0">
                             <TextBlock Text="蓝屏分析" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="检查系统蓝屏记录并给出原因解读与建议" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                            <TextBlock Text="检查系统蓝屏记录并给出原因解读与建议" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                         </StackPanel>
                         <TextBlock Grid.Column="1" Text="{Binding BlueScreenText}"
                                    Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
@@ -317,7 +318,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="30,0,12,0">
                             <TextBlock Text="大文件查找" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="找出最占空间的大文件，删除进回收站可恢复" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                            <TextBlock Text="找出最占空间的大文件；可安全回收的进回收站，无法保证可恢复时会拒绝删除" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                         </StackPanel>
                         <Button Grid.Column="1" Content="扫描" Width="88" Height="34"
                                 Style="{StaticResource AccentButton}" Click="OnBigFilesClick"/>
@@ -333,7 +334,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="30,0,12,0">
                             <TextBlock Text="C盘清理" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="一键清理传递优化缓存、休眠文件等 C 盘空间大户" Foreground="{StaticResource SubTextBrush}" FontSize="12"/>
+                            <TextBlock Text="一键清理传递优化缓存、休眠文件等 C 盘空间大户" Foreground="{StaticResource SubTextBrush}" FontSize="12" TextWrapping="Wrap"/>
                         </StackPanel>
                         <TextBlock Grid.Column="1" Text="{Binding CDriveSummaryText}"
                                    Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
@@ -341,11 +342,12 @@
                                 Style="{StaticResource AccentButton}" Click="OnCDriveCleanClick"/>
                     </Grid>
                 </Border>
+        </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
         <!-- 底部操作区 -->
-        <StackPanel Grid.Row="3" Margin="0,12,0,0">
+        <StackPanel Grid.Row="2" Margin="0,12,0,0">
             <ProgressBar Height="8" Maximum="100" Value="{Binding ProgressValue, Mode=OneWay}"
                          Style="{StaticResource SlimProgressBar}" Foreground="{StaticResource PurpleBrush}"
                          Visibility="{Binding IsOptimizing, Converter={StaticResource BoolToVis}}"/>

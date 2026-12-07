@@ -57,7 +57,8 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <CheckBox IsChecked="{Binding IsChecked}" VerticalAlignment="Center"
+                                <CheckBox AutomationProperties.Name="{Binding Name, StringFormat='C 盘清理分类：{0}'}"
+                                          IsChecked="{Binding IsChecked}" VerticalAlignment="Center"
                                           IsEnabled="{Binding DataContext.IsNotBusy,
                                               RelativeSource={RelativeSource AncestorType=Window}}"/>
                                 <StackPanel Grid.Column="1" Margin="12,0">
